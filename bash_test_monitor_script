@@ -1,0 +1,76 @@
+#!/bin/bash
+set -e
+
+# --- Пути ---
+SCRIPT_PATH="/usr/local/bin/monitor_script.sh"
+SERVICE_PATH="/etc/systemd/system/monitor_script.service"
+TIMER_PATH="/etc/systemd/system/monitor_script.timer"
+LOGFILE="/var/log/monitor.log"
+
+echo "[*] Устанавливаю мониторинг..."
+
+# --- Создание скрипта ---
+cat > "$SCRIPT_PATH" <<'EOF'
+#!/bin/bash
+
+LOGFILE="/var/log/monitor.log"
+URL="https://test.com/monitoring/test/api"
+
+# --- Проверка URL через curl ---
+HTTP_CODE=$(curl -s -S -o /dev/null -w "%{http_code}" "$URL")
+CURL_EXIT=$?
+
+if [ $CURL_EXIT -eq 0 ]; then
+    if [ "$HTTP_CODE" -ne 200 ]; then
+        echo "[$(date)] ERROR: $URL вернул HTTP $HTTP_CODE" >> "$LOGFILE"
+    fi
+elif [ $CURL_EXIT -eq 60 ]; then
+    echo "[$(date)] ERROR: SSL certificate problem при обращении к $URL" >> "$LOGFILE"
+else
+    echo "[$(date)] ERROR: curl вернул код $CURL_EXIT при обращении к $URL" >> "$LOGFILE"
+fi
+EOF
+
+chmod +x "$SCRIPT_PATH"
+echo "[+] Скрипт установлен в $SCRIPT_PATH"
+
+# --- Создание service ---
+cat > "$SERVICE_PATH" <<EOF
+[Unit]
+Description=Monitoring URL: https://test.com/monitoring/test/api
+
+[Service]
+Type=oneshot
+ExecStart=$SCRIPT_PATH
+EOF
+
+echo "[+] Unit-файл создан: $SERVICE_PATH"
+
+# --- Создание timer ---
+cat > "$TIMER_PATH" <<EOF
+[Unit]
+Description=Start monitoring per 1 min
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+Unit=monitor_script.service
+
+[Install]
+WantedBy=timers.target
+EOF
+
+echo "[+] Timer-файл создан: $TIMER_PATH"
+
+# --- Лог-файл ---
+touch "$LOGFILE"
+chmod 644 "$LOGFILE"
+echo "[+] Лог-файл готов: $LOGFILE"
+
+# --- Перезагрузка systemd и включение таймера ---
+systemctl daemon-reload
+systemctl enable --now monitor_script.timer
+
+echo "[✓] Мониторинг установлен и запущен!"
+systemctl list-timers --all | grep monitor_script
